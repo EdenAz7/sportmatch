@@ -9,10 +9,21 @@
     "lint": "oxlint",
     "preview": "vite preview",
     "test": "vitest run",
-    "deploy": "npm run build && cp dist/index.html dist/404.html && touch dist/.nojekyll && npx gh-pages -d dist -t"
+    "deploy": "npm run build && cp dist/index.html dist/404.html && touch dist/.nojekyll && npx gh-pages -d dist -t",
+    "build:native": "tsc -b && vite build --mode native",
+    "cap:sync": "npm run build:native && cap sync",
+    "cap:android": "npm run cap:sync && cap open android",
+    "cap:ios": "npm run cap:sync && cap open ios"
   },
   "dependencies": {
+    "@capacitor-firebase/messaging": "^8.7.0",
+    "@capacitor/android": "^9.0.0",
+    "@capacitor/app": "^9.0.2",
+    "@capacitor/browser": "^9.0.2",
+    "@capacitor/core": "^9.0.0",
+    "@capacitor/ios": "^9.0.0",
     "@supabase/supabase-js": "^2.119.2",
+    "firebase": "^12.19.0",
     "leaflet": "^1.9.4",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
@@ -20,6 +31,7 @@
     "react-router-dom": "^7.18.7"
   },
   "devDependencies": {
+    "@capacitor/cli": "^9.0.0",
     "@tailwindcss/vite": "^4.3.5",
     "@types/leaflet": "^1.9.23",
     "@types/node": "^26.6.6",

@@ -4,6 +4,74 @@
 // From then on every in-app notification is also pushed by the database → Edge Function "send-push".
 import { supabase } from './supabase'
 import { track } from './analytics'
+import { Capacitor } from '@capacitor/core'
+import { isNative } from './native'
+
+// ---------- store apps: Firebase Cloud Messaging (Android + iOS) ----------
+const NATIVE_TOKEN_KEY = 'sm-native-push-token'
+
+async function fcm() {
+  return (await import('@capacitor-firebase/messaging')).FirebaseMessaging
+}
+
+let nativeListeners = false
+async function addNativeListeners() {
+  if (nativeListeners) return
+  nativeListeners = true
+  const m = await fcm()
+  // tapping a notification opens the screen it points to (url ends with #/events/<id> etc.)
+  await m.addListener('notificationActionPerformed', ({ notification }) => {
+    const url = (notification.data as { url?: string } | undefined)?.url
+    if (url?.includes('#')) window.location.hash = url.slice(url.indexOf('#') + 1)
+  })
+  await m.addListener('tokenReceived', ({ token }) => void saveNativeToken(token))
+}
+
+async function saveNativeToken(token: string) {
+  const { error } = await supabase.rpc('save_native_push_token', {
+    p_token: token,
+    p_platform: Capacitor.getPlatform(),
+    p_user_agent: navigator.userAgent,
+  })
+  if (error) throw error
+  localStorage.setItem(NATIVE_TOKEN_KEY, token)
+}
+
+async function nativeState(): Promise<PushState> {
+  const m = await fcm()
+  const { receive } = await m.checkPermissions()
+  if (receive === 'denied') return 'denied'
+  return receive === 'granted' && localStorage.getItem(NATIVE_TOKEN_KEY) ? 'on' : 'off'
+}
+
+async function nativeEnable(): Promise<PushState> {
+  const m = await fcm()
+  const { receive } = await m.requestPermissions()
+  if (receive !== 'granted') return receive === 'denied' ? 'denied' : 'off'
+  await addNativeListeners()
+  const { token } = await m.getToken()
+  await saveNativeToken(token)
+  track('push_enabled', { platform: Capacitor.getPlatform() })
+  return 'on'
+}
+
+async function nativeDisable(): Promise<PushState> {
+  const token = localStorage.getItem(NATIVE_TOKEN_KEY)
+  if (token) await supabase.rpc('delete_push_subscription', { p_endpoint: `fcm:${token}` })
+  localStorage.removeItem(NATIVE_TOKEN_KEY)
+  await (await fcm()).deleteToken().catch(() => undefined)
+  track('push_disabled')
+  return 'off'
+}
+
+async function nativeRefresh() {
+  const m = await fcm()
+  if ((await m.checkPermissions()).receive !== 'granted' || !localStorage.getItem(NATIVE_TOKEN_KEY)) return
+  await addNativeListeners()
+  const { token } = await m.getToken()
+  await saveNativeToken(token)
+}
+// ---------- browsers: Web Push ----------
 
 /** Public half of the VAPID key pair (safe to publish; the private half lives only on the server). */
 export const VAPID_PUBLIC_KEY =
@@ -27,6 +95,7 @@ async function registration(): Promise<ServiceWorkerRegistration> {
 }
 
 export async function getPushState(): Promise<PushState> {
+  if (isNative) return nativeState()
   // On iPhone, push works only for an app added to the home screen (iOS 16.4+)
   if (isIos() && !isStandalone()) return 'ios-install'
   if (!supported()) return 'unsupported'
@@ -44,6 +113,7 @@ function keyToBytes(base64url: string): Uint8Array {
 
 /** Must be called from a tap (browsers only show the permission prompt after a user gesture). */
 export async function enablePush(): Promise<PushState> {
+  if (isNative) return nativeEnable()
   if (!supported()) return 'unsupported'
   const permission = await Notification.requestPermission()
   if (permission !== 'granted') return permission === 'denied' ? 'denied' : 'off'
@@ -69,6 +139,7 @@ export async function enablePush(): Promise<PushState> {
 }
 
 export async function disablePush(): Promise<PushState> {
+  if (isNative) return nativeDisable()
   const reg = await navigator.serviceWorker.getRegistration()
   const sub = await reg?.pushManager.getSubscription()
   if (sub) {
@@ -81,6 +152,7 @@ export async function disablePush(): Promise<PushState> {
 
 /** Re-save the subscription after login (the same phone may have switched account). */
 export async function refreshPushSubscription(): Promise<void> {
+  if (isNative) return nativeRefresh()
   if (!supported() || Notification.permission !== 'granted') return
   const reg = await navigator.serviceWorker.getRegistration()
   const sub = await reg?.pushManager.getSubscription()

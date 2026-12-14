@@ -8,6 +8,7 @@ import { balanceTeams, type BalanceResult } from '../engine/teams'
 import { track } from '../lib/analytics'
 import { MapView } from '../components/Maps'
 import { Button, Card, ErrorBox, LevelDots, PageLoader } from '../components/ui'
+import ReportSheet, { type ReportTarget } from '../components/ReportSheet'
 
 const TEAM_COLORS = ['bg-sky-100 text-sky-800', 'bg-orange-100 text-orange-800', 'bg-violet-100 text-violet-800', 'bg-lime-100 text-lime-800']
 const HOUR = 3600000
@@ -40,6 +41,7 @@ export default function EventPage() {
   const [err, setErr] = useState('')
   const [preview, setPreview] = useState<BalanceResult | null>(null)
   const [confirmLeave, setConfirmLeave] = useState(false)
+  const [reportTarget, setReportTarget] = useState<ReportTarget | null>(null)
 
   const load = useCallback(async () => {
     const { data, error } = await supabase.rpc('get_event_details', { p_event: id })
@@ -127,6 +129,7 @@ export default function EventPage() {
 
   return (
     <div className="mx-auto max-w-5xl space-y-4">
+      {reportTarget && <ReportSheet target={reportTarget} onClose={() => setReportTarget(null)} />}
       {justCreated && (
         <div className="rounded-2xl bg-ok p-4 text-white shadow-md">
           <div className="font-semibold">🎉 האירוע פורסם!</div>
@@ -174,8 +177,22 @@ export default function EventPage() {
                   וואטסאפ
                 </a>
               )}
+              {session && !d.is_organizer && (
+                <button
+                  type="button"
+                  className="mr-2 text-xs text-ink-soft underline"
+                  onClick={() => setReportTarget({ userId: d.organizer.id, userName: d.organizer.full_name, eventId: e.id })}
+                >
+                  דיווח
+                </button>
+              )}
             </div>
             {e.description && <div className="rounded-xl bg-mint p-2 whitespace-pre-line">{e.description}</div>}
+            {session && !d.is_organizer && (
+              <button type="button" className="text-xs text-ink-soft underline" onClick={() => setReportTarget({ eventId: e.id })}>
+                🚩 דיווח על האירוע
+              </button>
+            )}
           </Card>
 
           <MapView
@@ -302,7 +319,7 @@ export default function EventPage() {
               <div className="font-semibold">משתתפים</div>
               {hasTeams && <span className="text-xs text-ink-soft">מחולקים לקבוצות ⚖️</span>}
             </div>
-            <ParticipantList d={d} busy={busy} act={act} />
+            <ParticipantList d={d} busy={busy} act={act} me={session?.user.id} onReport={setReportTarget} />
             {d.waitlist.length > 0 && (
               <div className="mt-3 border-t border-line pt-3">
                 <div className="mb-1 text-sm font-semibold">רשימת המתנה ({d.waitlist.length})</div>
@@ -398,10 +415,14 @@ function ParticipantList({
   d,
   busy,
   act,
+  me,
+  onReport,
 }: {
   d: EventDetails
   busy: boolean
   act: (fn: () => PromiseLike<{ error: unknown }>) => Promise<void>
+  me?: string
+  onReport: (t: ReportTarget) => void
 }) {
   const past = new Date(d.event.starts_at).getTime() < Date.now()
   const list = [...d.participants].sort((a, b) => (a.team ?? 0) - (b.team ?? 0))
@@ -454,6 +475,17 @@ function ParticipantList({
           )}
           {!d.is_organizer && Number(d.event.price_ils) > 0 && (
             <span className={`text-xs ${p.paid ? 'text-brand-dark' : 'text-ink-soft/60'}`}>{p.paid ? 'שילם' : ''}</span>
+          )}
+          {me && p.user_id !== me && (
+            <button
+              type="button"
+              aria-label={`דיווח על ${p.full_name || 'שחקן'}`}
+              title="דיווח או חסימה"
+              className="rounded-lg px-1.5 py-1 text-sm text-ink-soft/70 hover:bg-mint"
+              onClick={() => onReport({ userId: p.user_id, userName: p.full_name || 'שחקן', eventId: d.event.id })}
+            >
+              🚩
+            </button>
           )}
         </div>
       ))}
