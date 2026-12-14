@@ -1,7 +1,8 @@
 import { useState, type FormEvent, type ReactNode } from 'react'
-import { useLocation, useNavigate } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { errorText, supabase } from '../lib/supabase'
 import { track } from '../lib/analytics'
+import { isNative, OAUTH_REDIRECT, WEB_URL } from '../lib/native'
 import { Button, ErrorBox, Logo } from '../components/ui'
 
 function PillInput({ icon, children }: { icon: ReactNode; children: ReactNode }) {
@@ -15,6 +16,12 @@ function PillInput({ icon, children }: { icon: ReactNode; children: ReactNode })
 }
 
 const pill = 'w-full bg-transparent px-4 py-3 outline-none placeholder:text-ink-soft/70'
+
+// Turned on per provider once it is configured in Supabase → Authentication → Providers, e.g. VITE_OAUTH_PROVIDERS=google,apple
+const OAUTH = ((import.meta.env.VITE_OAUTH_PROVIDERS as string | undefined) ?? '')
+  .split(',')
+  .map((x) => x.trim())
+  .filter((x): x is 'google' | 'apple' => x === 'google' || x === 'apple')
 
 const icons = {
   user: (
@@ -38,7 +45,8 @@ const icons = {
 }
 
 export default function Login() {
-  const [mode, setMode] = useState<'signin' | 'signup'>('signup')
+  const [mode, setMode] = useState<'signin' | 'signup' | 'reset'>('signup')
+  const [resetSent, setResetSent] = useState(false)
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -53,6 +61,15 @@ export default function Login() {
     setErr('')
     setBusy(true)
     try {
+      if (mode === 'reset') {
+        const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), {
+          redirectTo: isNative ? WEB_URL : `${window.location.origin}${window.location.pathname}`,
+        })
+        if (error) throw error
+        track('password_reset_requested')
+        setResetSent(true)
+        return
+      }
       if (mode === 'signup') {
         if (name.trim().length < 2) throw new Error('נא להזין שם מלא')
         const { error } = await supabase.auth.signUp({
@@ -75,6 +92,21 @@ export default function Login() {
     }
   }
 
+  async function oauth(provider: 'google' | 'apple') {
+    setErr('')
+    // Google refuses sign-in inside an embedded web view, so the native app opens the system browser
+    const { data, error } = await supabase.auth.signInWithOAuth({
+      provider,
+      options: { redirectTo: OAUTH_REDIRECT, skipBrowserRedirect: isNative },
+    })
+    if (error) return setErr(errorText(error))
+    track(mode === 'signup' ? 'sign_up' : 'login', { method: provider })
+    if (isNative && data.url) {
+      const { Browser } = await import('@capacitor/browser')
+      await Browser.open({ url: data.url })
+    }
+  }
+
   return (
     <div className="app-bg min-h-screen">
       <div className="mx-auto max-w-sm px-7 pt-10 pb-10 lg:grid lg:min-h-screen lg:max-w-5xl lg:grid-cols-2 lg:items-center lg:gap-20 lg:py-12">
@@ -87,7 +119,7 @@ export default function Login() {
               <Logo size={230} />
             </span>
           </div>
-          <h1 className="mb-1 text-center font-display text-5xl text-brand lg:text-6xl">{mode === 'signup' ? 'הרשמה' : 'התחברות'}</h1>
+          <h1 className="mb-1 text-center font-display text-5xl text-brand lg:text-6xl">{mode === 'signup' ? 'הרשמה' : mode === 'signin' ? 'התחברות' : 'שכחתי סיסמה'}</h1>
           <p className="mb-8 text-center text-sm text-ink-soft lg:text-base">מוצאים משחק ברמה שלך, קרוב אליך, תוך דקות</p>
           <div className="hidden gap-3 lg:grid lg:grid-cols-3">
             {[
@@ -122,6 +154,7 @@ export default function Login() {
               required
             />
           </PillInput>
+          {mode !== 'reset' && (
           <PillInput icon={icons.lock}>
             <input
               className={pill}
@@ -135,18 +168,31 @@ export default function Login() {
               required
             />
           </PillInput>
+          )}
+          {mode === 'signin' && (
+            <p className="text-center text-sm">
+              <button type="button" onClick={() => { setMode('reset'); setErr(''); setResetSent(false) }} className="font-semibold text-[#c9a9ff] hover:underline">
+                שכחתי סיסמה
+              </button>
+            </p>
+          )}
+          {mode === 'reset' && (
+            <p className="text-center text-sm text-white/90">
+              {resetSent ? 'אם הכתובת רשומה אצלנו, שלחנו אליה קישור לבחירת סיסמה חדשה. כדאי לבדוק גם בספאם.' : 'נשלח אליך קישור לאיפוס הסיסמה'}
+            </p>
+          )}
 
           <p className="pt-2 text-center text-sm font-medium text-white">
-            {mode === 'signup' ? 'כבר יש לך חשבון? ' : 'אין לך חשבון? '}
+            {mode === 'signup' ? 'כבר יש לך חשבון? ' : mode === 'reset' ? 'נזכרת? ' : 'אין לך חשבון? '}
             <button
               type="button"
               onClick={() => {
-                setMode(mode === 'signup' ? 'signin' : 'signup')
+                setMode(mode === 'signin' ? 'signup' : 'signin')
                 setErr('')
               }}
               className="font-semibold text-[#c9a9ff] underline-offset-2 hover:underline"
             >
-              {mode === 'signup' ? 'התחברות' : 'הרשמה'}
+              {mode === 'signin' ? 'הרשמה' : 'התחברות'}
             </button>
           </p>
 
@@ -154,11 +200,38 @@ export default function Login() {
 
           <div className="flex justify-center pt-2">
             <Button type="submit" variant="hero" className="w-56 py-3.5 text-lg tracking-wide" loading={busy}>
-              {mode === 'signup' ? 'יאללה, נרשמים' : 'כניסה'}
+              {mode === 'signup' ? 'יאללה, נרשמים' : mode === 'signin' ? 'כניסה' : 'שליחת קישור'}
             </Button>
           </div>
+          {mode !== 'reset' && OAUTH.length > 0 && (
+            <div className="space-y-2 pt-2">
+              <div className="text-center text-xs text-white/70">או</div>
+              {OAUTH.includes('apple') && (
+                <Button type="button" variant="dark" className="w-full py-3" onClick={() => oauth('apple')}>
+                   המשך עם Apple
+                </Button>
+              )}
+              {OAUTH.includes('google') && (
+                <Button type="button" variant="secondary" className="w-full py-3" onClick={() => oauth('google')}>
+                  <span className="font-bold text-[#4285f4]">G</span> המשך עם Google
+                </Button>
+              )}
+            </div>
+          )}
           <p className="pt-3 text-center text-xs text-white/80">
-            {mode === 'signup' ? 'בהרשמה הראשונה נבקש טלפון ואזור כדי להתאים לך משחקים' : 'פרויקט סטודנטים · ניתוח ותכנון מערכות מידע'}
+            {mode === 'signup' && (
+              <>
+                בהרשמה אני מסכים/ה ל
+                <Link to="/terms" className="underline">תנאי השימוש</Link> ול
+                <Link to="/privacy" className="underline">מדיניות הפרטיות</Link>
+                . בהמשך נבקש טלפון ואזור כדי להתאים לך משחקים.
+              </>
+            )}
+            {mode !== 'signup' && (
+              <>
+                <Link to="/privacy" className="underline">מדיניות פרטיות</Link> · <Link to="/terms" className="underline">תנאי שימוש</Link>
+              </>
+            )}
           </p>
         </form>
       </div>

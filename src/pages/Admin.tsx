@@ -4,6 +4,7 @@ import { errorText, supabase } from '../lib/supabase'
 import { formatShortDate } from '../lib/format'
 import { FEATURE_LABELS } from '../engine/explain'
 import { Button, Card, ErrorBox, PageLoader } from '../components/ui'
+import { Link } from 'react-router-dom'
 
 interface Stats {
   users_total: number
@@ -119,6 +120,8 @@ export default function Admin() {
         <p className="text-sm text-ink-soft">{isAdmin ? 'מנהל מערכת' : 'מבקר מערכת – צפייה בלבד'}</p>
       </div>
       <ErrorBox>{err}</ErrorBox>
+
+      <ReportsAdmin isAdmin={isAdmin} />
 
       {stats && (
         <>
@@ -299,6 +302,100 @@ function FacilitiesAdmin({ isAdmin }: { isAdmin: boolean }) {
                 <Button variant={f.verified ? 'ghost' : 'secondary'} onClick={() => verify(f.id, !f.verified)}>
                   {f.verified ? 'ביטול אימות' : 'אימות'}
                 </Button>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+    </Card>
+  )
+}
+
+interface ReportRow {
+  id: number
+  reason: string
+  details: string | null
+  status: string
+  created_at: string
+  reporter: string | null
+  reported_user_id: string | null
+  reported_name: string | null
+  reported_reports: number
+  event_id: string | null
+  event_title: string | null
+}
+
+const REASON_HE: Record<string, string> = {
+  abuse: 'התנהגות פוגענית',
+  inappropriate: 'תוכן לא הולם',
+  spam: 'ספאם',
+  fake: 'מזויף',
+  no_show: 'לא מגיע',
+  other: 'אחר',
+}
+
+/** Reports from users (App Store 1.2: act on reports within 24 hours) */
+function ReportsAdmin({ isAdmin }: { isAdmin: boolean }) {
+  const [rows, setRows] = useState<ReportRow[] | null>(null)
+  const [err, setErr] = useState('')
+  const load = useCallback(async () => {
+    const { data, error } = await supabase.rpc('admin_reports', { p_status: 'open' })
+    if (error) return setErr(errorText(error))
+    setRows((data as ReportRow[]) ?? [])
+  }, [])
+  useEffect(() => {
+    void load()
+  }, [load])
+
+  async function close(id: number, status: 'reviewed' | 'dismissed') {
+    const { error } = await supabase.from('user_reports').update({ status }).eq('id', id)
+    if (error) return setErr(errorText(error))
+    await load()
+  }
+
+  async function cancelEvent(id: string) {
+    if (!window.confirm('לבטל את האירוע? המשתתפים יקבלו הודעה.')) return
+    const { error } = await supabase.rpc('cancel_event', { p_event: id })
+    if (error) return setErr(errorText(error))
+    await load()
+  }
+
+  return (
+    <Card className="space-y-3">
+      <div className="font-semibold">🚩 דיווחים פתוחים {rows && rows.length > 0 && <span className="text-brand">({rows.length})</span>}</div>
+      <ErrorBox>{err}</ErrorBox>
+      {rows && rows.length === 0 && <div className="text-sm text-ink-soft">אין דיווחים פתוחים</div>}
+      {rows && rows.length > 0 && (
+        <div className="divide-y divide-line rounded-xl border border-line">
+          {rows.map((r) => (
+            <div key={r.id} className="space-y-1 px-3 py-2 text-sm">
+              <div>
+                <b>{REASON_HE[r.reason] ?? r.reason}</b> · {formatShortDate(r.created_at)} · דיווח של {r.reporter ?? 'משתמש שנמחק'}
+              </div>
+              <div className="text-ink-soft">
+                {r.reported_user_id && (
+                  <>
+                    על {r.reported_name || 'משתמש'} ({r.reported_reports} דיווחים סה"כ)
+                  </>
+                )}
+                {r.event_id && (
+                  <>
+                    {' '}באירוע{' '}
+                    <Link className="text-brand underline" to={`/events/${r.event_id}`}>
+                      {r.event_title}
+                    </Link>
+                  </>
+                )}
+              </div>
+              {r.details && <div className="rounded-lg bg-mint p-2">{r.details}</div>}
+              {isAdmin && (
+                <div className="flex flex-wrap gap-2 pt-1">
+                  <Button variant="secondary" onClick={() => close(r.id, 'reviewed')}>טופל</Button>
+                  <Button variant="ghost" onClick={() => close(r.id, 'dismissed')}>לא רלוונטי</Button>
+                  {r.event_id && (
+                    <Button variant="danger" onClick={() => cancelEvent(r.event_id!)}>ביטול האירוע</Button>
+                  )}
+                </div>
               )}
             </div>
           ))}

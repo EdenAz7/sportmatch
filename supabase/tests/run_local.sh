@@ -11,3 +11,5 @@ for f in migrations/*.sql; do
 done
 psql -h /tmp/pg -p 5433 -U postgres -v ON_ERROR_STOP=1 -d smtest -f tests/scenario.sql
 psql -h /tmp/pg -p 5433 -U postgres -v ON_ERROR_STOP=1 -d smtest -f tests/scenario_business.sql
+psql -h /tmp/pg -p 5433 -U postgres -v ON_ERROR_STOP=1 -d smtest -f tests/scenario_store.sql
+psql -h /tmp/pg -p 5433 -U postgres -v ON_ERROR_STOP=1 -d smtest -f tests/scenario_levels.sql

@@ -15,8 +15,28 @@ declare global {
   }
 }
 
+const CONSENT_KEY = 'sm-analytics-consent'
+
+/** 'yes' | 'no' | null (not asked yet). Google Analytics loads only after an explicit yes. */
+export function analyticsConsent(): string | null {
+  try {
+    return localStorage.getItem(CONSENT_KEY)
+  } catch {
+    return null
+  }
+}
+
+export function setAnalyticsConsent(yes: boolean) {
+  try {
+    localStorage.setItem(CONSENT_KEY, yes ? 'yes' : 'no')
+  } catch {
+    /* private mode */
+  }
+  if (yes) initAnalytics()
+}
+
 export function initAnalytics() {
-  if (!GA_ID || window.gtag) return
+  if (!GA_ID || window.gtag || analyticsConsent() !== 'yes') return
   const s = document.createElement('script')
   s.async = true
   s.src = `https://www.googletagmanager.com/gtag/js?id=${GA_ID}`

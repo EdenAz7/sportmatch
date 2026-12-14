@@ -28,6 +28,12 @@ export interface UserSport {
   user_id: string
   sport_id: number
   self_level: number
+  /** prior weight of the self-assessment, in peer ratings (migration 0013) */
+  self_weight?: number | null
+  /** answers + result of the level questionnaire (migration 0013) */
+  assessment?: { answers: unknown; result: { level: number; weight: number; confidence: string; low: number; high: number } } | null
+  assessed_at?: string | null
+  verified_by?: string | null
 }
 
 export interface SportEvent {

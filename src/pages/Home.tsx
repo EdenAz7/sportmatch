@@ -27,6 +27,16 @@ export default function Home() {
   const [all, setAll] = useState<BrowseRow[]>([])
   const [loading, setLoading] = useState(true)
   const [err, setErr] = useState('')
+  const [blocked, setBlocked] = useState<Set<string>>(new Set())
+
+  // organizers I blocked are hidden from both tabs
+  useEffect(() => {
+    if (!profile?.id) return
+    supabase
+      .from('user_blocks')
+      .select('blocked_id')
+      .then(({ data }) => setBlocked(new Set(((data as { blocked_id: string }[]) ?? []).map((b) => b.blocked_id))))
+  }, [profile?.id])
 
   // live location if allowed, otherwise the home location from the profile
   useEffect(() => {
@@ -90,13 +100,13 @@ export default function Home() {
 
   const allSorted = useMemo(
     () =>
-      all.map((e) => ({
+      all.filter((e) => !blocked.has(e.organizer_id)).map((e) => ({
         e,
         joined: e.event_participants.filter((p) => p.status === 'joined').length + (e.guest_count ?? 0),
         imIn: e.event_participants.some((p) => p.status === 'joined' && p.user_id === profile?.id),
         km: origin ? haversineKm(origin.lat, origin.lng, e.lat, e.lng) : null,
       })),
-    [all, origin, profile?.id],
+    [all, origin, profile?.id, blocked],
   )
 
   const firstName = profile?.full_name.split(' ')[0]
@@ -149,7 +159,7 @@ export default function Home() {
         ) : (
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {recs
-              .filter((r) => recEvents[r.event_id])
+              .filter((r) => recEvents[r.event_id] && !blocked.has(recEvents[r.event_id].organizer_id))
               .map((r) => (
                 <EventCard
                   key={r.event_id}
